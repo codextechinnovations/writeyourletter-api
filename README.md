@@ -5,33 +5,41 @@ Backend API for the WriteYourLetter application.
 ## Setup
 
 1. **Install Dependencies:**
+
 ```bash
 npm install
 ```
 
-2. **Configure MongoDB:**
+2. **Configure Environment:**
 
-Create a `.env` file with your MongoDB Atlas connection string:
-```env
-MONGO_URI=your_mongodb_atlas_connection_string
-JWT_SECRET=your_jwt_secret_key
-PORT=5000
+```bash
+cp .env.example .env
 ```
 
-To get MongoDB Atlas connection string:
-1. Go to https://www.mongodb.com/cloud/atlas
-2. Create a free account
-3. Create a free cluster
-4. Click "Connect" → "Connect your application"
-5. Copy the connection string
-6. Replace `<password>` with your database password
+Fill in all required values:
+
+- `MONGO_URI`
+- `JWT_SECRET`
+- `OPENCODE_API_KEY` for AI document generation
+- `OPENCODE_API_URL` (optional, defaults to `https://opencode.ai/zen/go/v1/chat/completions`)
+- `OPENCODE_MODEL` (optional, defaults to `minimax-m3`)
+- `CLIENT_URL` for CORS
 
 3. **Start Server:**
+
 ```bash
 npm start
 ```
 
-Server will run on http://localhost:5000
+Server runs on http://localhost:5000
+
+## Security
+
+- All secrets must be provided via environment variables
+- Server fails to start if `MONGO_URI` or `JWT_SECRET` is missing
+- Rate limiting enabled on all routes (stricter on AI endpoints)
+- Helmet security headers enabled
+- CORS configured for frontend origin
 
 ## API Endpoints
 
@@ -54,55 +62,32 @@ Server will run on http://localhost:5000
 | POST | `/api/letters` | Save new letter |
 | PUT | `/api/letters/:id` | Update letter |
 | DELETE | `/api/letters/:id` | Delete letter |
+| DELETE | `/api/letters` | Delete all letters |
 
-## Request/Response Examples
+### AI
 
-### Signup
-```json
-POST /api/auth/signup
-{
-  "name": "John Doe",
-  "email": "john@example.com",
-  "password": "123456"
-}
+All AI endpoints require authentication.
 
-Response:
-{
-  "message": "User registered successfully",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "user": {
-    "id": "...",
-    "name": "John Doe",
-    "email": "john@example.com"
-  }
-}
-```
-
-### Login
-```json
-POST /api/auth/login
-{
-  "email": "john@example.com",
-  "password": "123456"
-}
-
-Response:
-{
-  "message": "Login successful",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "user": {
-    "id": "...",
-    "name": "John Doe",
-    "email": "john@example.com"
-  }
-}
-```
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/ai/generate` | Generate a letter |
+| POST | `/api/ai/generate-all` | Generate in all languages |
+| POST | `/api/ai/analyze` | Analyze letter text |
+| POST | `/api/ai/refine` | Refine existing letter |
+| POST | `/api/ai/reply` | Generate reply |
+| POST | `/api/ai/reply-all` | Generate replies in all languages |
+| POST | `/api/ai/translate` | Translate letter |
+| POST | `/api/ai/extract` | Extract text from uploaded file |
+| POST | `/api/ai/extract-and-analyze` | Extract and analyze file |
+| POST | `/api/ai/ask` | Ask question about letter |
+| POST | `/api/ai/chat` | Chat about letter |
+| GET | `/api/ai/languages` | Get supported languages |
 
 ## Testing with Frontend
 
 1. Start the API: `npm start`
 2. Start the frontend: `cd ../website && npm run dev`
-3. Update frontend API URL in `src/services/api.js`
+3. Frontend uses `VITE_API_URL` to connect to backend
 
 ## Tech Stack
 
@@ -111,3 +96,4 @@ Response:
 - MongoDB (Mongoose)
 - JWT Authentication
 - bcryptjs (password hashing)
+- Helmet, express-rate-limit, CORS

@@ -1,129 +1,161 @@
 const express = require('express');
+const multer = require('multer');
+const { body, validationResult } = require('express-validator');
+const { auth } = require('../middleware/auth');
+const { asyncHandler } = require('../middleware/errorHandler');
+const aiService = require('../services/aiService');
+const extractionService = require('../services/extractionService');
+
 const router = express.Router();
-const jwt = require('jsonwebtoken');
-const User = require('../models/User');
-const aiService = require('../services/geminiService');
 
-const auth = async (req, res, next) => {
-  try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    if (!token) {
-      return res.status(401).json({ error: 'No token provided' });
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'default_secret');
-    const user = await User.findById(decoded.userId);
-    
-    if (!user) {
-      return res.status(401).json({ error: 'User not found' });
-    }
-    
-    req.user = user;
-    req.userId = decoded.userId;
-    next();
-  } catch (error) {
-    res.status(401).json({ error: 'Invalid token' });
+const validate = (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ error: errors.array()[0].msg });
   }
+  next();
 };
 
-router.post('/generate', auth, async (req, res) => {
-  try {
-    const { prompt, language, letterType } = req.body;
-    
-    if (!prompt || !language || !letterType) {
-      return res.status(400).json({ error: 'Missing required fields: prompt, language, letterType' });
+// Multer config for file uploads
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/jpg',
+      'image/webp',
+      'image/gif',
+      'application/pdf',
+      'text/plain',
+      'text/csv',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/msword',
+    ];
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Unsupported file type'), false);
     }
+  },
+});
 
-    const content = await aiService.generateLetter(prompt, language, letterType);
-    res.json({ content, language, letterType });
-  } catch (error) {
-    console.error('Generate Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate letter' });
+router.get('/languages', (req, res) => {
+  res.json({
+    languages: aiService.INDIAN_LANGUAGES,
+    letterTypes: aiService.LETTER_TYPES,
+  });
+});
+
+router.use(auth);
+
+router.post('/generate', [
+  body('prompt').trim().notEmpty().withMessage('Prompt is required'),
+  body('language').trim().notEmpty().withMessage('Language is required'),
+  body('letterType').trim().notEmpty().withMessage('Letter type is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { prompt, language, letterType } = req.body;
+  const content = await aiService.generateLetter(prompt, language, letterType);
+  res.json({ content, language, letterType });
+}));
+
+router.post('/generate-all', [
+  body('prompt').trim().notEmpty().withMessage('Prompt is required'),
+  body('letterType').trim().notEmpty().withMessage('Letter type is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { prompt, letterType } = req.body;
+  const responses = await aiService.generateAllLanguages(prompt, letterType);
+  res.json({ responses, letterType });
+}));
+
+router.post('/analyze', [
+  body('letterText').trim().notEmpty().withMessage('Letter text is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { letterText } = req.body;
+  const analysis = await aiService.analyzeLetter(letterText);
+  res.json({ analysis });
+}));
+
+router.post('/refine', [
+  body('existingLetter').trim().notEmpty().withMessage('Existing letter is required'),
+  body('changeRequest').trim().notEmpty().withMessage('Change request is required'),
+  body('language').trim().notEmpty().withMessage('Language is required'),
+  body('letterType').trim().notEmpty().withMessage('Letter type is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { existingLetter, changeRequest, language, letterType } = req.body;
+  const content = await aiService.refineLetter(existingLetter, changeRequest, language, letterType);
+  res.json({ content, language, letterType });
+}));
+
+router.post('/reply', [
+  body('analyzedLetter').isObject().withMessage('Analyzed letter is required'),
+  body('language').trim().notEmpty().withMessage('Language is required'),
+  body('replyType').trim().notEmpty().withMessage('Reply type is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { analyzedLetter, language, replyType, customReplyType, useOriginalFormat } = req.body;
+  const content = await aiService.generateReply(
+    analyzedLetter,
+    language,
+    replyType,
+    customReplyType,
+    useOriginalFormat
+  );
+  res.json({ content, language, replyType });
+}));
+
+router.post('/reply-all', [
+  body('analyzedLetter').isObject().withMessage('Analyzed letter is required'),
+  body('replyType').trim().notEmpty().withMessage('Reply type is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { analyzedLetter, replyType } = req.body;
+  const responses = await aiService.generateAllReplies(analyzedLetter, replyType);
+  res.json({ responses, replyType });
+}));
+
+router.post('/translate', [
+  body('text').trim().notEmpty().withMessage('Text is required'),
+  body('targetLanguage').trim().notEmpty().withMessage('Target language is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { text, targetLanguage } = req.body;
+  const content = await aiService.translateLetter(text, targetLanguage);
+  res.json({ content, targetLanguage });
+}));
+
+router.post('/extract', upload.single('file'), asyncHandler(async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'No file uploaded' });
   }
-});
 
-router.post('/generate-all', auth, async (req, res) => {
-  try {
-    const { prompt, letterType } = req.body;
-    
-    if (!prompt || !letterType) {
-      return res.status(400).json({ error: 'Missing required fields: prompt, letterType' });
-    }
+  const extractedText = await extractionService.extractText(req.file);
+  res.json({ extractedText });
+}));
 
-    const responses = await aiService.generateAllLanguages(prompt, letterType);
-    res.json({ responses, letterType });
-  } catch (error) {
-    console.error('Generate All Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate letters' });
+router.post('/extract-and-analyze', upload.single('file'), asyncHandler(async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'No file uploaded' });
   }
-});
 
-router.post('/analyze', auth, async (req, res) => {
-  try {
-    const { letterText } = req.body;
-    
-    if (!letterText) {
-      return res.status(400).json({ error: 'Missing required field: letterText' });
-    }
+  const extractedText = await extractionService.extractText(req.file);
+  const analysis = await aiService.analyzeLetter(extractedText);
 
-    const analysis = await aiService.analyzeLetter(letterText);
-    res.json({ analysis });
-  } catch (error) {
-    console.error('Analyze Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to analyze letter' });
-  }
-});
+  res.json({ extractedText, analysis });
+}));
 
-router.post('/reply', auth, async (req, res) => {
-  try {
-    const { analyzedLetter, language, replyType, customReplyType } = req.body;
-    
-    if (!analyzedLetter || !language || !replyType) {
-      return res.status(400).json({ error: 'Missing required fields: analyzedLetter, language, replyType' });
-    }
+router.post('/ask', [
+  body('question').trim().notEmpty().withMessage('Question is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { letterText, question } = req.body;
+  const answer = await aiService.askDoubt(letterText || '', question);
+  res.json({ answer });
+}));
 
-    const content = await aiService.generateReply(analyzedLetter, language, replyType, customReplyType);
-    res.json({ content, language, replyType });
-  } catch (error) {
-    console.error('Reply Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate reply' });
-  }
-});
-
-router.post('/reply-all', auth, async (req, res) => {
-  try {
-    const { analyzedLetter, replyType } = req.body;
-    
-    if (!analyzedLetter || !replyType) {
-      return res.status(400).json({ error: 'Missing required fields: analyzedLetter, replyType' });
-    }
-
-    const responses = await aiService.generateAllReplies(analyzedLetter, replyType);
-    res.json({ responses, replyType });
-  } catch (error) {
-    console.error('Reply All Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to generate replies' });
-  }
-});
-
-router.post('/ask', auth, async (req, res) => {
-  try {
-    const { letterText, question } = req.body;
-    
-    if (!letterText || !question) {
-      return res.status(400).json({ error: 'Missing required fields: letterText, question' });
-    }
-
-    const answer = await aiService.askDoubt(letterText, question);
-    res.json({ answer });
-  } catch (error) {
-    console.error('Ask Doubt Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to answer question' });
-  }
-});
-
-router.get('/languages', auth, (req, res) => {
-  res.json({ languages: aiService.INDIAN_LANGUAGES, letterTypes: aiService.LETTER_TYPES });
-});
+router.post('/chat', [
+  body('messages').isArray({ min: 1 }).withMessage('Messages array is required'),
+], validate, asyncHandler(async (req, res) => {
+  const { messages, letterContent } = req.body;
+  const content = await aiService.chat(messages, letterContent || '');
+  res.json({ content });
+}));
 
 module.exports = router;
